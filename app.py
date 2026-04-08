@@ -17,8 +17,10 @@ ALLOW_UPSTREAM = True
 MIN_INTERVAL = float(os.getenv("MIN_INTERVAL", "1.0"))
 LAST_CALL = {"ts": 0.0}
 
-COPYRIGHT_HANDLE = os.getenv("COPYRIGHT_HANDLE", "@creator_shyamchanf07")
-COPYRIGHT_NOTICE = "👉🏻 " + COPYRIGHT_HANDLE
+# --- আপনার কাস্টম কপিরাইট ও ডিসক্লেইমার ---
+COPYRIGHT_HANDLE = "@nexxonhackers"
+DEVELOPER_NAME = "CREATOR SHYAMCHAND"
+DISCLAIMER = f"This is Developed by {DEVELOPER_NAME} Only For Educational Purposes. Don't mis-use it."
 
 # -------------------------
 # Helpers
@@ -50,129 +52,90 @@ def fetch_upstream(query_value: str):
     rate_limit_wait()
     session = requests.Session()
     headers = {
-        "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                       "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"),
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         "Referer": TARGET_BASE.rstrip("/") + "/",
-        "Accept-Language": "en-US,en;q=0.9",
     }
     url = TARGET_BASE.rstrip("/") + TARGET_PATH
     data = {"search_query": query_value}
-    resp = session.post(url, headers=headers, data=data, timeout=20)
-    resp.raise_for_status()
-    return resp.text
+    try:
+        resp = session.post(url, headers=headers, data=data, timeout=20)
+        resp.raise_for_status()
+        return resp.text
+    except Exception as e:
+        return str(e)
 
 def parse_table(html: str):
     soup = BeautifulSoup(html, "html.parser")
     table = soup.find("table", {"class": "api-response"}) or soup.find("table")
-    if not table:
-        return []
+    if not table: return []
     tbody = table.find("tbody")
-    if not tbody:
-        return []
+    if not tbody: return []
     results = []
     for tr in tbody.find_all("tr"):
         cols = [td.get_text(strip=True) for td in tr.find_all("td")]
-        results.append({
-            "mobile": cols[0] if len(cols) > 0 else None,
-            "name": cols[1] if len(cols) > 1 else None,
-            "cnic": cols[2] if len(cols) > 2 else None,
-            "address": cols[3] if len(cols) > 3 else None,
-        })
+        if len(cols) >= 3:
+            results.append({
+                "mobile": cols[0],
+                "name": cols[1],
+                "cnic": cols[2],
+                "address": cols[3] if len(cols) > 3 else "",
+            })
     return results
 
 def make_response_object(query, qtype, results):
     return {
+        "status": "success",
         "query": query,
         "query_type": qtype,
         "results_count": len(results),
         "results": results,
-        "copyright": COPYRIGHT_NOTICE
+        "credits": {
+            "handle": COPYRIGHT_HANDLE,
+            "developer": DEVELOPER_NAME,
+            "disclaimer": DISCLAIMER
+        }
     }
 
 def respond_json(obj, pretty=False):
-    if pretty:
-        text = json.dumps(obj, indent=2, ensure_ascii=False)
-        return Response(text, mimetype="application/json; charset=utf-8")
-    return Response(json.dumps(obj, ensure_ascii=False), mimetype="application/json; charset=utf-8")
+    indent = 2 if pretty else None
+    return Response(
+        json.dumps(obj, indent=indent, ensure_ascii=False),
+        mimetype="application/json"
+    )
 
 # -------------------------
 # Routes
 # -------------------------
 @app.route("/", methods=["GET"])
 def home():
-    sample_get = url_for("api_lookup_get", _external=False) + "?query=923323312487&pretty=1"
-    return (
-        "<h2>Pakistan Number/CNIC Info API - Live Mode</h2>"
-        f"<p>Mode: LIVE | {COPYRIGHT_NOTICE}</p>"
-        "<p>Use GET or POST:</p>"
-        f"<ul>"
-        f"<li>GET /api/lookup?query=&lt;value&gt;&amp;pretty=1 — example: <a href='{sample_get}'>{sample_get}</a></li>"
-        f"<li>GET /api/lookup/&lt;value&gt; — example: /api/lookup/923323312487</li>"
-        f"<li>POST /api/lookup with JSON <code>{{\"query\":\"923...\"}}</code></li>"
-        f"</ul>"
-    )
+    return {
+        "api_name": "Pakistan Number Info API",
+        "developer": DEVELOPER_NAME,
+        "handle": COPYRIGHT_HANDLE,
+        "disclaimer": DISCLAIMER,
+        "usage": "/api/lookup?query=923323312487"
+    }
 
-@app.route("/api/lookup", methods=["GET"])
-def api_lookup_get():
-    q = request.args.get("query") or request.args.get("q") or request.args.get("value")
-    pretty = request.args.get("pretty") in ("1", "true", "True")
+@app.route("/api/lookup", methods=["GET", "POST"])
+def api_lookup():
+    pretty = request.args.get("pretty") in ("1", "true")
+    if request.method == "POST":
+        data = request.get_json(force=True, silent=True) or {}
+        q = data.get("query")
+    else:
+        q = request.args.get("query")
+
     if not q:
-        return respond_json({"error": "Use ?query=<mobile or cnic>"}, pretty=pretty), 400
+        return respond_json({"error": "Query parameter is missing"}, pretty), 400
+
     try:
         qtype, normalized = classify_query(q)
-    except ValueError as e:
-        return respond_json({"error": "Invalid query", "detail": str(e)}, pretty=pretty), 400
-    try:
         html = fetch_upstream(normalized)
+        results = parse_table(html)
+        return respond_json(make_response_object(normalized, qtype, results), pretty)
     except Exception as e:
-        return respond_json({"error": "Fetch failed", "detail": str(e)}, pretty=pretty), 500
-    results = parse_table(html)
-    obj = make_response_object(normalized, qtype, results)
-    return respond_json(obj, pretty=pretty)
+        return respond_json({"error": str(e)}, pretty), 500
 
-@app.route("/api/lookup/<path:q>", methods=["GET"])
-def api_lookup_path(q):
-    pretty = request.args.get("pretty") in ("1", "true", "True")
-    try:
-        qtype, normalized = classify_query(q)
-    except ValueError as e:
-        return respond_json({"error": "Invalid query", "detail": str(e)}, pretty=pretty), 400
-    try:
-        html = fetch_upstream(normalized)
-    except Exception as e:
-        return respond_json({"error": "Fetch failed", "detail": str(e)}, pretty=pretty), 500
-    results = parse_table(html)
-    obj = make_response_object(normalized, qtype, results)
-    return respond_json(obj, pretty=pretty)
-
-@app.route("/api/lookup", methods=["POST"])
-def api_lookup_post():
-    pretty = request.args.get("pretty") in ("1", "true", "True")
-    data = request.get_json(force=True, silent=True) or {}
-    q = data.get("query") or data.get("number") or data.get("value")
-    if not q:
-        return respond_json({"error": "Send JSON {\"query\":\"...\"}"}, pretty=pretty), 400
-    try:
-        qtype, normalized = classify_query(q)
-    except ValueError as e:
-        return respond_json({"error": "Invalid query", "detail": str(e)}, pretty=pretty), 400
-    try:
-        html = fetch_upstream(normalized)
-    except Exception as e:
-        return respond_json({"error": "Fetch failed", "detail": str(e)}, pretty=pretty), 500
-    results = parse_table(html)
-    obj = make_response_object(normalized, qtype, results)
-    return respond_json(obj, pretty=pretty)
-
-@app.route("/health", methods=["GET"])
-def health():
-    return respond_json({"status": "ok", "allow_upstream": ALLOW_UPSTREAM, "copyright": COPYRIGHT_NOTICE})
-
-# -------------------------
-# Run
-# -------------------------
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", "5000"))
-    debug = True
-    print(f"Starting Pakistan Number/CNIC Info API (live) | {COPYRIGHT_NOTICE}")
-    app.run(host="0.0.0.0", port=port, debug=debug)
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)
