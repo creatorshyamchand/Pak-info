@@ -1,0 +1,26 @@
+{
+  "version": 2,
+  "builds": [
+    {
+      "src": "app.py",
+      "use": "@vercel/python"
+    }
+  ],
+  "routes": [
+    {
+      "src": "/(.*)",
+      "dest": "app.py"
+    }
+  ],
+  "env": {
+    "TARGET_BASE": "https://pakistandatabase.com",
+    "TARGET_PATH": "/databases/sim.php",
+    "MIN_INTERVAL": "1.0"
+  },
+  "functions": {
+    "app.py": {
+      "runtime": "python3.9",
+      "maxDuration": 10
+    }
+  }
+}
