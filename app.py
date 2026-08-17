@@ -3,7 +3,7 @@ import re
 import time
 import json
 import requests
-from flask import Flask, request, Response, url_for
+from flask import Flask, request, Response, jsonify
 from bs4 import BeautifulSoup
 
 app = Flask(__name__)
@@ -17,7 +17,7 @@ ALLOW_UPSTREAM = True
 MIN_INTERVAL = float(os.getenv("MIN_INTERVAL", "1.0"))
 LAST_CALL = {"ts": 0.0}
 
-# --- আপনার কাস্টম কপিরাইট ও ডিসক্লেইমার ---
+# --- Your custom copyright and disclaimer ---
 COPYRIGHT_HANDLE = "@nexxonhackers"
 DEVELOPER_NAME = "CREATOR SHYAMCHAND"
 DISCLAIMER = f"This is Developed by {DEVELOPER_NAME} Only For Educational Purposes. Don't mis-use it."
@@ -108,17 +108,95 @@ def respond_json(obj, pretty=False):
 # -------------------------
 @app.route("/", methods=["GET"])
 def home():
-    return {
+    return jsonify({
         "api_name": "Pakistan Number Info API",
         "developer": DEVELOPER_NAME,
         "handle": COPYRIGHT_HANDLE,
         "disclaimer": DISCLAIMER,
-        "usage": "/api/lookup?query=923323312487"
-    }
+        "usage": {
+            "endpoint": "/pak",
+            "method": "GET",
+            "parameters": {
+                "number": "Pakistan mobile number with country code (e.g., 923323312487)"
+            },
+            "example": "https://demoapi.vercel.app/pak?number=923323312487"
+        }
+    })
 
+@app.route("/pak", methods=["GET"])
+def pak_lookup():
+    """Main endpoint for Pakistan number lookup"""
+    pretty = request.args.get("pretty") in ("1", "true")
+    
+    # Get number parameter
+    number = request.args.get("number")
+    
+    if not number:
+        return respond_json({
+            "error": "Number parameter is required",
+            "usage": "https://demoapi.vercel.app/pak?number=923323312487",
+            "credits": {
+                "handle": COPYRIGHT_HANDLE,
+                "developer": DEVELOPER_NAME
+            }
+        }, pretty), 400
+
+    try:
+        # Validate and format the number
+        # Remove any non-digit characters
+        cleaned_number = re.sub(r'\D', '', number)
+        
+        # If number doesn't start with 92, assume it's a local number and add country code
+        if not cleaned_number.startswith('92'):
+            if cleaned_number.startswith('0'):
+                cleaned_number = '92' + cleaned_number[1:]
+            else:
+                cleaned_number = '92' + cleaned_number
+        
+        # Classify and process
+        qtype, normalized = classify_query(cleaned_number)
+        html = fetch_upstream(normalized)
+        results = parse_table(html)
+        
+        response = {
+            "status": "success",
+            "number": number,
+            "processed_number": normalized,
+            "query_type": qtype,
+            "results_count": len(results),
+            "results": results,
+            "credits": {
+                "handle": COPYRIGHT_HANDLE,
+                "developer": DEVELOPER_NAME,
+                "disclaimer": DISCLAIMER
+            }
+        }
+        
+        return respond_json(response, pretty)
+    
+    except ValueError as ve:
+        return respond_json({
+            "error": str(ve),
+            "credits": {
+                "handle": COPYRIGHT_HANDLE,
+                "developer": DEVELOPER_NAME
+            }
+        }, pretty), 400
+    
+    except Exception as e:
+        return respond_json({
+            "error": str(e),
+            "credits": {
+                "handle": COPYRIGHT_HANDLE,
+                "developer": DEVELOPER_NAME
+            }
+        }, pretty), 500
+
+# Keep the original /api/lookup endpoint for backward compatibility
 @app.route("/api/lookup", methods=["GET", "POST"])
 def api_lookup():
     pretty = request.args.get("pretty") in ("1", "true")
+    
     if request.method == "POST":
         data = request.get_json(force=True, silent=True) or {}
         q = data.get("query")
@@ -135,6 +213,29 @@ def api_lookup():
         return respond_json(make_response_object(normalized, qtype, results), pretty)
     except Exception as e:
         return respond_json({"error": str(e)}, pretty), 500
+
+# Error handlers
+@app.errorhandler(404)
+def not_found(error):
+    return jsonify({
+        "error": "Endpoint not found",
+        "available_endpoints": ["/", "/pak", "/api/lookup"],
+        "usage": "/pak?number=923323312487",
+        "credits": {
+            "handle": COPYRIGHT_HANDLE,
+            "developer": DEVELOPER_NAME
+        }
+    }), 404
+
+@app.errorhandler(500)
+def internal_error(error):
+    return jsonify({
+        "error": "Internal server error",
+        "credits": {
+            "handle": COPYRIGHT_HANDLE,
+            "developer": DEVELOPER_NAME
+        }
+    }), 500
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 5000))
